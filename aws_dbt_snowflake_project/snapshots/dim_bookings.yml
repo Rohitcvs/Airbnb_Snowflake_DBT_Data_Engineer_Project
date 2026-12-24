@@ -5,8 +5,9 @@ snapshots:
         schema: gold
         database: AIRBNB
         unique_key: BOOKING_ID
-        # 'check' compares these columns between runs. The old 'timestamp' strategy keyed
-        # on a created-at column that never changes, so updates were never captured.
+        # 'check' compares column values between runs. The sources only have a
+        # created_at (never an updated_at), so the 'timestamp' strategy could
+        # not detect changes.
         strategy: check
-        check_cols: [BOOKING_DATE, BOOKING_STATUS]
+        check_cols: all
         dbt_valid_to_current: "to_date('9999-12-31')"

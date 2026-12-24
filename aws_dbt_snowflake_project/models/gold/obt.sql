@@ -1,4 +1,4 @@
-{% set congigs = [
+{% set configs = [
     {
         "table" : ref('silver_bookings'),
         "columns" : "SILVER_bookings.*",
@@ -21,11 +21,11 @@
 
 
 SELECT 
-    {% for config in congigs %}
+    {% for config in configs %}
         {{ config['columns'] }}{% if not loop.last %},{% endif %}
     {% endfor %}
 FROM
-    {% for config in congigs %}
+    {% for config in configs %}
     {% if loop.first %}
       {{ config['table'] }} AS {{ config['alias'] }}
     {% else %}

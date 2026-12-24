@@ -6,7 +6,8 @@
 
 WITH listings AS 
 (
-    -- obt has one row per booking; DISTINCT gives one row per key for the snapshot
+    -- One row per entity: the OBT has one row per booking, so the same
+    -- host/listing appears many times. The snapshot needs a unique key.
     SELECT DISTINCT
         LISTING_ID,
         PROPERTY_TYPE,
