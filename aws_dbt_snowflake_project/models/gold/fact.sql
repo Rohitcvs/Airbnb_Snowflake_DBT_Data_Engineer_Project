@@ -8,13 +8,13 @@
         "table" : ref('dim_listings'),
         "columns" : "",
         "alias" : "DIM_listings",
-        "join_condition" : "GOLD_obt.listing_id = DIM_listings.listing_id"
+        "join_condition" : "GOLD_obt.listing_id = DIM_listings.listing_id AND DIM_listings.dbt_valid_to = to_date('9999-12-31')"
     },
     {
         "table" : ref('dim_hosts'),
         "columns" : "",
         "alias" : "DIM_hosts",
-        "join_condition" : "GOLD_obt.host_id = DIM_hosts.host_id"
+        "join_condition" : "GOLD_obt.host_id = DIM_hosts.host_id AND DIM_hosts.dbt_valid_to = to_date('9999-12-31')"
     }
 ] %}
 
