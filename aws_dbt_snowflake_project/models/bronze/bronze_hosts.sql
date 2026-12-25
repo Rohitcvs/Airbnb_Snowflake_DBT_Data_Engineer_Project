@@ -1,4 +1,4 @@
-{{ config(materialized='incremental', unique_key='HOST_ID') }}
+{{ config(materialized='incremental', unique_key='HOST_ID', post_hook="{{ mask_host_name() }}") }}
 
 
 SELECT * FROM  {{ source('staging', 'hosts') }}
