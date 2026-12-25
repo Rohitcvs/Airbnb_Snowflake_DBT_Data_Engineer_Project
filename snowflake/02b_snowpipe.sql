@@ -1,17 +1,4 @@
--- S3 -> Snowpipe -> RAW. Replace <AWS_ACCOUNT_ID> and <BUCKET> with the Terraform outputs.
--- No AWS keys here: Snowflake assumes an IAM role instead.
-USE ROLE ACCOUNTADMIN;
-CREATE STORAGE INTEGRATION IF NOT EXISTS AIRBNB_S3
-    TYPE = EXTERNAL_STAGE
-    STORAGE_PROVIDER = 'S3'
-    ENABLED = TRUE
-    STORAGE_AWS_ROLE_ARN = 'arn:aws:iam::<AWS_ACCOUNT_ID>:role/airbnb-snowflake-reader'
-    STORAGE_ALLOWED_LOCATIONS = ('s3://<BUCKET>/landing/');
-GRANT USAGE ON INTEGRATION AIRBNB_S3 TO ROLE AIRBNB_LOADER;
-
--- Put STORAGE_AWS_IAM_USER_ARN and STORAGE_AWS_EXTERNAL_ID into Terraform and apply before going on.
-DESC INTEGRATION AIRBNB_S3;
-
+-- S3 -> Snowpipe -> RAW. Run after the second Terraform apply, so Snowflake can read the bucket.
 USE ROLE AIRBNB_LOADER;
 USE WAREHOUSE AIRBNB_LOAD_WH;
 USE SCHEMA AIRBNB.RAW;
@@ -19,7 +6,7 @@ USE SCHEMA AIRBNB.RAW;
 CREATE OR REPLACE FILE FORMAT CSV_FORMAT
     TYPE = CSV SKIP_HEADER = 1 FIELD_OPTIONALLY_ENCLOSED_BY = '"' TRIM_SPACE = TRUE EMPTY_FIELD_AS_NULL = TRUE;
 CREATE OR REPLACE STAGE S3_LANDING
-    URL = 's3://<BUCKET>/landing/' STORAGE_INTEGRATION = AIRBNB_S3 FILE_FORMAT = CSV_FORMAT;
+    URL = 's3://{{ bucket }}/landing/' STORAGE_INTEGRATION = AIRBNB_S3 FILE_FORMAT = CSV_FORMAT;
 
 -- Every column is text, so a badly formatted value still lands and can be quarantined with a reason.
 CREATE TABLE IF NOT EXISTS HOSTS (
