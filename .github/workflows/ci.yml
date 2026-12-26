@@ -1,0 +1,37 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  python-and-dbt:
+    runs-on: ubuntu-latest
+    env: # dbt parse never connects, so these are placeholders
+      SNOWFLAKE_ACCOUNT: ci
+      SNOWFLAKE_USER: ci
+      SNOWFLAKE_PRIVATE_KEY_PATH: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "snowflake-snowpark-python[localtest]" pytest ruff dbt-snowflake
+      - run: ruff check --line-length 120 snowpark scripts tests
+      - run: pytest tests
+      - run: |
+          mkdir -p ~/.dbt && cp ExampleProfiles.yml ~/.dbt/profiles.yml
+          dbt parse --profiles-dir ~/.dbt
+        working-directory: aws_dbt_snowflake_project
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check
+        working-directory: infra/terraform
+      - run: terraform init -backend=false && terraform validate
+        working-directory: infra/terraform

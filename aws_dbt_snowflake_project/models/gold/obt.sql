@@ -1,3 +1,5 @@
+{{ config(post_hook="{{ mask_host_name() }}") }}
+
 {% set configs = [
     {
         "table" : ref('silver_bookings'),

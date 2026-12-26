@@ -12,3 +12,11 @@ wheels/
 logs/
 target/
 dbt_packages/
+
+# Terraform and keys
+.terraform/
+*.tfstate*
+*.tfvars
+*.p8
+*.pem
+.env

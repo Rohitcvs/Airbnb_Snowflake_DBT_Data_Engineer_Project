@@ -1,0 +1,14 @@
+# Used when dbt runs inside Snowflake, which signs in by itself, so there are no secrets here.
+# To run dbt on your own computer, use ExampleProfiles.yml.
+aws_dbt_snowflake_project:
+  target: prod
+  outputs:
+    prod:
+      type: snowflake
+      account: ''
+      user: ''
+      role: AIRBNB_TRANSFORMER
+      warehouse: AIRBNB_TRANSFORM_WH
+      database: AIRBNB
+      schema: BRONZE
+      threads: 4
