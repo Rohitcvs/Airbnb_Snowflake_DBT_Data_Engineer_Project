@@ -1,12 +1,11 @@
--- S3 -> Snowpipe -> RAW. Run after the second Terraform apply, so Snowflake can read the bucket.
+-- Files in the LANDING stage -> Snowpipe -> RAW. LANDING is a Snowflake stage; s3_option/ points it at S3 instead.
 USE ROLE AIRBNB_LOADER;
 USE WAREHOUSE AIRBNB_LOAD_WH;
 USE SCHEMA AIRBNB.RAW;
 
-CREATE OR REPLACE FILE FORMAT CSV_FORMAT
+CREATE FILE FORMAT IF NOT EXISTS CSV_FORMAT
     TYPE = CSV SKIP_HEADER = 1 FIELD_OPTIONALLY_ENCLOSED_BY = '"' TRIM_SPACE = TRUE EMPTY_FIELD_AS_NULL = TRUE;
-CREATE OR REPLACE STAGE S3_LANDING
-    URL = 's3://{{ bucket }}/landing/' STORAGE_INTEGRATION = AIRBNB_S3 FILE_FORMAT = CSV_FORMAT;
+CREATE STAGE IF NOT EXISTS LANDING DIRECTORY = (ENABLE = TRUE) FILE_FORMAT = CSV_FORMAT;
 
 -- Every column is text, so a badly formatted value still lands and can be quarantined with a reason.
 CREATE TABLE IF NOT EXISTS HOSTS (
@@ -29,17 +28,16 @@ CREATE STREAM IF NOT EXISTS BOOKINGS_STREAM ON TABLE BOOKINGS APPEND_ONLY = TRUE
 CREATE PIPE IF NOT EXISTS HOSTS_PIPE AUTO_INGEST = TRUE AS
     COPY INTO HOSTS FROM (
         SELECT $1, $2, $3, $4, $5, $6, METADATA$FILENAME, METADATA$FILE_ROW_NUMBER, CURRENT_TIMESTAMP()
-        FROM @S3_LANDING/hosts/);
+        FROM @LANDING/hosts/);
 CREATE PIPE IF NOT EXISTS LISTINGS_PIPE AUTO_INGEST = TRUE AS
     COPY INTO LISTINGS FROM (
         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                METADATA$FILENAME, METADATA$FILE_ROW_NUMBER, CURRENT_TIMESTAMP()
-        FROM @S3_LANDING/listings/);
+        FROM @LANDING/listings/);
 CREATE PIPE IF NOT EXISTS BOOKINGS_PIPE AUTO_INGEST = TRUE AS
     COPY INTO BOOKINGS FROM (
         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9,
                METADATA$FILENAME, METADATA$FILE_ROW_NUMBER, CURRENT_TIMESTAMP()
-        FROM @S3_LANDING/bookings/);
+        FROM @LANDING/bookings/);
 
--- Copy notification_channel into Terraform (snowpipe_queue_arn) and apply. New files then load by themselves.
 SHOW PIPES;
