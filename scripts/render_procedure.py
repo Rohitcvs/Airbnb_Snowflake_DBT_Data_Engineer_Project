@@ -13,7 +13,7 @@ CREATE OR REPLACE PROCEDURE AIRBNB.OPS.CHECK_BATCH(ENTITY STRING)
     LANGUAGE PYTHON
     RUNTIME_VERSION = '3.12'
     PACKAGES = ('snowflake-snowpark-python')
-    HANDLER = 'check_batch'
+    HANDLER = 'main'
     EXECUTE AS OWNER
 AS $$
 {code}$$;

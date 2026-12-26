@@ -23,7 +23,7 @@ jobs:
       - run: pytest tests
       - run: |
           mkdir -p ~/.dbt && cp ExampleProfiles.yml ~/.dbt/profiles.yml
-          dbt parse
+          dbt parse --profiles-dir ~/.dbt
         working-directory: aws_dbt_snowflake_project
 
   terraform:

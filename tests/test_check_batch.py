@@ -1,5 +1,6 @@
 """Runs the Snowpark check on Snowpark's local emulator, so no Snowflake account is needed."""
 
+import inspect
 import sys
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from snowflake.snowpark import Session
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "snowpark"), str(ROOT / "scripts")]
 
-from check_batch import check_batch
+from check_batch import check_batch, main
 from render_procedure import SQL_FILE, render
 
 TS = "2026-12-25 10:00:00"
@@ -69,7 +70,12 @@ def test_bad_row_gets_one_reason(session, entity, row, change, reason):
 
 def test_unknown_entity_is_refused(session):
     with pytest.raises(ValueError):
-        check_batch(session, "GUESTS")
+        check_batch(session, "GUESTS", "OPS", "STAGING")
+
+
+def test_handler_takes_only_what_the_procedure_passes():
+    parameters = inspect.signature(main).parameters
+    assert list(parameters) == ["session", "entity"]
 
 
 def test_deployed_sql_matches_the_python_file():

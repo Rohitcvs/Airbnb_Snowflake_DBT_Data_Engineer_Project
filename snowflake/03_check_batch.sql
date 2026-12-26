@@ -6,7 +6,7 @@ CREATE OR REPLACE PROCEDURE AIRBNB.OPS.CHECK_BATCH(ENTITY STRING)
     LANGUAGE PYTHON
     RUNTIME_VERSION = '3.12'
     PACKAGES = ('snowflake-snowpark-python')
-    HANDLER = 'check_batch'
+    HANDLER = 'main'
     EXECUTE AS OWNER
 AS $$
 """Snowpark check that runs before anything is merged into STAGING.
@@ -34,7 +34,7 @@ RULES = {
 }
 
 
-def check_batch(session: Session, entity: str, ops: str = "AIRBNB.OPS", staging: str = "AIRBNB.STAGING") -> int:
+def check_batch(session: Session, entity: str, ops: str, staging: str) -> int:
     """Flag the bad rows of one batch and return how many there are."""
     if entity not in RULES:
         raise ValueError(f"Unknown entity: {entity}")
@@ -62,4 +62,9 @@ def check_batch(session: Session, entity: str, ops: str = "AIRBNB.OPS", staging:
         reject(col(parent_key).is_null() | ~col(parent_key).in_(known or [""]), f"unknown {parent_key}")
 
     return batch.filter(col("REJECT_REASON").is_not_null()).count()
+
+
+def main(session: Session, entity: str) -> int:
+    """What Snowflake calls. A handler can't have optional arguments, so the real schemas are set here."""
+    return check_batch(session, entity, "AIRBNB.OPS", "AIRBNB.STAGING")
 $$;
