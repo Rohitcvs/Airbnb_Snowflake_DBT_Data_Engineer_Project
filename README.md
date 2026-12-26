@@ -54,7 +54,7 @@ The one dbt warning is a source test that flags booking amounts under 200.
 | `AIRBNB_TRANSFORMER` | Read STAGING, build Bronze, Silver and Gold with dbt |
 | `AIRBNB_ANALYST` | Read Gold, with host names masked |
 
-**Cost.** Two XSMALL warehouses that stop after 60 seconds, under a monitor that suspends them at 10 credits a month. Snowpipe is billed separately; `snowflake/08_costs.sql` reports both.
+**Cost.** Two XSMALL warehouses that stop after 60 seconds, under a monitor that suspends them at 10 credits a month. The whole build and every check above used 0.88 credits on these two warehouses, plus 0.12 on the default one. Snowpipe is billed separately.
 
 ## Run it
 

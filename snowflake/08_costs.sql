@@ -1,4 +1,5 @@
--- Credits used in the last 7 days, and whether the Task is still running. Snowpipe is billed separately from warehouses.
+-- Credits used in the last 7 days, and whether the Task is still running. New usage can take hours to show here;
+-- SHOW RESOURCE MONITORS is the quickest total for this project's warehouses.
 USE ROLE ACCOUNTADMIN;
 USE WAREHOUSE AIRBNB_TRANSFORM_WH;
 SHOW TASKS IN DATABASE AIRBNB;
