@@ -1,186 +1,90 @@
-# Airbnb Data Engineering Pipeline (Snowflake + dbt)
+# Airbnb data pipeline on Snowflake and dbt
 
-This is an end-to-end data pipeline that takes raw Airbnb data — listings, hosts, and bookings — and turns it into clean, analytics-ready tables in Snowflake. The transformations are all handled with dbt, organized into a Bronze → Silver → Gold medallion structure, with incremental loading and SCD Type 2 snapshots to track how records change over time.
+New files land in a stage, Snowpipe loads them, a Snowpark check quarantines bad rows, and a Stream and Task merge the good ones into clean tables. dbt then builds Bronze, Silver and Gold tables with full change history. Analysts see Gold only, with host names masked.
 
-I built it mainly to get hands-on with dbt's modeling patterns (incremental models, snapshots, macros, and Jinja) against a real warehouse rather than a toy setup.
+The data is a sample of 5,000 bookings, 500 listings and 200 hosts.
 
-## How I set it up
-
-The flow is straightforward: source CSVs land in Snowflake's staging schema, and dbt builds everything from there.
-
-```
-Source CSVs → Snowflake (staging) → Bronze → Silver → Gold
-                                       raw     cleaned   analytics-ready
-```
-
-The CSVs originate from local files that get loaded into staging — in a production version these would sit in S3 and load through a Snowflake stage, but here they're loaded directly to keep the setup simple.
-
-## What I used
-
-- **Snowflake** as the warehouse
-- **dbt** for all transformations, tests, and documentation
-- **Python 3.12** for the surrounding tooling and orchestration script
-- **Git** for version control
-- **sqlfmt** to keep the SQL consistently formatted
-
-The interesting dbt features in here are incremental models, snapshots for slowly changing dimensions, a few custom macros, and Jinja-driven SQL generation for the wide fact table.
-
-## How I modeled the data
-
-The whole thing is laid out as a medallion architecture, so each layer has a clear job.
-
-**Bronze** is the raw landing zone. The data comes straight out of staging with almost no changes — just `bronze_bookings`, `bronze_hosts`, and `bronze_listings`. The point is to have an untouched copy to rebuild from if anything downstream goes wrong.
-
-**Silver** is where the cleaning happens. Records get validated and standardized: `silver_bookings` holds the cleaned transactions, `silver_hosts` adds some quality metrics to host profiles, and `silver_listings` standardizes the listing fields and buckets prices into categories.
-
-**Gold** is what analysts actually query. `obt` is a denormalized "one big table" that joins bookings, listings, and hosts together, and `fact` is the fact table for dimensional modeling. There are also a few ephemeral models that exist only as intermediate steps and never get written to the warehouse.
-
-On top of those, the snapshots track history. `dim_bookings`, `dim_hosts`, and `dim_listings` are SCD Type 2, so when a record changes, the old version is preserved with valid-from/valid-to dates instead of being overwritten. That makes point-in-time analysis possible. The snapshots use dbt's `check` strategy, which compares column values between runs, because the sources only carry a `created_at` (never an `updated_at`), so a timestamp-based strategy couldn't detect changes. The host and listing inputs are de-duplicated first, since the one big table has one row per booking.
-
-## How the repo is laid out
-
-```
-AWS_DBT_Snowflake/
-├── README.md
-├── pyproject.toml                       # Python dependencies
-├── main.py                              # Entry-point script
-│
-├── SourceData/                          # Raw CSV files
-│   ├── bookings.csv
-│   ├── hosts.csv
-│   └── listings.csv
-│
-├── DDL/                                 # Staging table definitions
-│   ├── ddl.sql
-│   └── resources.sql
-│
-└── aws_dbt_snowflake_project/           # The dbt project itself
-    ├── dbt_project.yml
-    ├── ExampleProfiles.yml              # Template for the connection profile
-    │
-    ├── models/
-    │   ├── sources/sources.yml          # Source definitions
-    │   ├── bronze/                      # Raw layer
-    │   ├── silver/                      # Cleaned layer
-    │   └── gold/                        # Analytics layer (+ ephemeral models)
-    │
-    ├── macros/                          # Reusable SQL
-    │   ├── generate_schema_name.sql     # Custom schema naming
-    │   ├── multiply.sql
-    │   ├── tag.sql                      # Price categorization
-    │   └── trimmer.sql                  # String cleanup
-    │
-    ├── analyses/                        # Ad-hoc / scratch queries
-    ├── snapshots/                       # SCD Type 2 configs
-    ├── tests/                           # Data quality tests
-    └── seeds/                           # Static reference data
+```mermaid
+flowchart LR
+    F[CSV files] --> L[LANDING stage]
+    L -->|Snowpipe| R[RAW<br/>every column as text]
+    R -->|Streams| T[Task: LOAD_STAGING]
+    T --> C{Snowpark<br/>CHECK_BATCH}
+    C -->|bad rows + reason| Q[QUARANTINE]
+    C -->|good rows, MERGE| S[STAGING]
+    Q -.->|parent arrives later| T
+    S --> D[dbt: Bronze → Silver → Gold]
+    D --> A[Analysts<br/>host names masked]
+    D --> V[Secure view and share]
 ```
 
-## How to run it
+## Results
 
-You'll need a Snowflake account and Python 3.12 or newer. Everything else installs from the project.
+Run on a Snowflake Enterprise trial (AWS, US East Ohio) on December 25, 2026.
 
-Clone it and set up an environment:
+| Check | Result |
+|---|---|
+| Snowpipe auto-load | 5,700 rows loaded with no manual step; the bookings file started loading about 3 seconds after it landed |
+| Same files landed twice | 0 extra rows |
+| 9 test rows, 5 of them bad | All 5 quarantined, each with the right reason; the other 4 became 3 merged rows (one was an older duplicate) |
+| Listing that arrived before its host | Quarantined, then released and merged by itself when the host arrived |
+| Failed runs | 3 failed Task runs (a bug in the Snowpark handler) lost no rows; the next run loaded all 5,700 |
+| No new data | The Task skips the run, so the warehouse doesn't start |
+| `dbt build` | 21 passed, 1 warning, 0 errors |
+| Changed booking | Both versions kept in `dim_bookings` (confirmed, then cancelled); still one row in the fact table |
+| Role checks | 12 of 12 forbidden actions refused across 3 roles |
+| Masking | Analysts see `***MASKED***`, including after `dbt build --full-refresh` |
+| Clustering, 60-million-row sample table | 1 of 51 micro-partitions read instead of 48 of 48, and 1.5 MB instead of 294 MB (99.5% less). Run time was about the same (0.5 s) at this size |
 
-```bash
-git clone <repository-url>
-cd AWS_DBT_Snowflake
+The one dbt warning is a source test that flags booking amounts under 200.
 
-python -m venv .venv
-source .venv/bin/activate        # macOS / Linux
-# .venv\Scripts\Activate.ps1     # Windows PowerShell
+## How it works
 
-pip install -e .
-```
+**Loading.** RAW keeps every column as text, so a badly formatted value still lands and can be explained. `LOAD_STAGING` is one transaction: if any step fails, nothing changes, and the Streams keep their rows for the next run. Hosts load before listings, and listings before bookings.
 
-The core dependencies are `dbt-core` (>=1.11.2), `dbt-snowflake` (>=1.11.0), and `sqlfmt`.
+**Checking.** `snowpark/check_batch.py` looks for missing keys, bad dates and numbers, negative amounts, and rows that point to a host or listing that doesn't exist. It has unit tests that run without Snowflake.
 
-Next, point dbt at your Snowflake account. Copy the template in `ExampleProfiles.yml` to `~/.dbt/profiles.yml` and fill in your own values:
+**Modeling.** dbt's incremental models re-read a 3-day window and merge on a unique key, so late rows aren't skipped or duplicated. Three snapshots keep change history (SCD Type 2). The fact table joins only to current rows.
 
-```yaml
-aws_dbt_snowflake_project:
-  outputs:
-    dev:
-      account: <your-account-identifier>
-      database: AIRBNB
-      password: <your-password>
-      role: ACCOUNTADMIN
-      schema: dbt_schema
-      threads: 4
-      type: snowflake
-      user: <your-username>
-      warehouse: COMPUTE_WH
-  target: dev
-```
+**Access.**
 
-Then create the staging tables by running `DDL/ddl.sql` in Snowflake, and load the three CSVs from `SourceData/` into the staging schema (`bookings.csv` → `AIRBNB.STAGING.BOOKINGS`, and the same for hosts and listings).
+| Role | Can do |
+|---|---|
+| `AIRBNB_LOADER` | Load RAW and STAGING, run the Task |
+| `AIRBNB_TRANSFORMER` | Read STAGING, build Bronze, Silver and Gold with dbt |
+| `AIRBNB_ANALYST` | Read Gold, with host names masked |
 
-## Running it day to day
+**Cost.** Two XSMALL warehouses that stop after 60 seconds, under a monitor that suspends them at 10 credits a month. Snowpipe is billed separately; `snowflake/08_costs.sql` reports both.
 
-Once the connection works (`dbt debug` will tell you), the usual workflow is:
+## Run it
 
-```bash
-cd aws_dbt_snowflake_project
-
-dbt debug          # confirm the connection
-dbt deps           # install any packages
-dbt run            # build all models
-dbt test           # run data quality tests
-dbt snapshot       # update the SCD Type 2 dimensions
-dbt build          # run models, tests, and snapshots together
-```
-
-If you only want one layer, you can target it directly — `dbt run --select silver.*` builds just the silver models, and the same pattern works for bronze and gold.
-
-To browse the lineage graph and docs locally:
-
-```bash
-dbt docs generate
-dbt docs serve
-```
-
-## A few things worth pointing out
-
-**Incremental loading.** The bronze and silver models are incremental, so a normal run only processes new or changed rows instead of rebuilding everything:
+You need a Snowflake Enterprise account, because masking policies aren't in Standard. In a Snowflake worksheet, run `snowflake/00_git_repo.sql`, then run the rest straight from this repo:
 
 ```sql
-{{ config(materialized='incremental') }}
-
-{% if is_incremental() %}
-  where created_at > (select coalesce(max(created_at), '1900-01-01') from {{ this }})
-{% endif %}
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/01_setup.sql;
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/02_snowpipe.sql;
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/03_check_batch.sql;
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/04_load_staging.sql;
+ALTER TASK AIRBNB.OPS.LOAD_STAGING_TASK RESUME;
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/load_sample.sql USING (branch => 'main');
+-- wait about 2 minutes
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/05_dbt_build.sql USING (branch => 'main');
+EXECUTE IMMEDIATE FROM @AIRBNB.PUBLIC.REPO/branches/main/snowflake/06_secure_share.sql;
+ALTER TASK AIRBNB.OPS.LOAD_STAGING_TASK SUSPEND;
 ```
 
-**The `tag()` macro.** This is a small piece of reusable business logic that buckets a nightly price into low/medium/high so I'm not repeating the same `case` expression everywhere:
+- `snowflake/checks/` holds the bad-row, late-host and role checks.
+- `snowflake/07_clustering_test.sql` is meant to be run statement by statement in a worksheet.
+- `snowflake/99_teardown.sql` removes everything.
+- To run dbt on your own computer, copy `aws_dbt_snowflake_project/ExampleProfiles.yml` to `~/.dbt/profiles.yml`. It uses key-pair sign-in and environment variables.
 
-```sql
-{{ tag('cast(price_per_night as int)') }} as price_per_night_tag
-```
+Unit tests: `pip install "snowflake-snowpark-python[localtest]" pytest && pytest tests`
 
-**Jinja-generated joins.** The one-big-table model builds its joins from a config list with a Jinja loop, which keeps it readable when the number of joined sources grows instead of being a wall of hand-written SQL.
+## Known limitations
 
-**Schema separation by layer.** Thanks to the `generate_schema_name` macro, models route to their own schemas automatically — bronze models land in `AIRBNB.BRONZE`, silver in `AIRBNB.SILVER`, and gold in `AIRBNB.GOLD`.
-
-## How I handle testing and lineage
-
-Data quality is handled with a mix of dbt's built-in tests (unique keys, not-null, referential integrity) and a few custom checks for business rules, plus source validation on the way in. Because everything is modeled in dbt, the lineage comes for free — you can see exactly what each model depends on upstream and what it feeds into downstream, all the way from source to the gold tables.
-
-## How I handle credentials
-
-Keep your real `profiles.yml` out of version control — it has your Snowflake password in it. The repo only ships the `ExampleProfiles.yml` template with placeholders. Better still, pull secrets from environment variables (dbt supports `{{ env_var('SNOWFLAKE_PASSWORD') }}`) so nothing sensitive ever sits in a file, and lean on Snowflake's role-based access control rather than running everything as `ACCOUNTADMIN` in a real deployment.
-
-## What I'll add next
-
-- I'll build a data quality / freshness dashboard
-- I'll set up a CI/CD pipeline so models get tested on every push
-- I'll add more business-level metrics in the gold layer
-- I'll connect a BI tool on top (Tableau or Power BI)
-- I'll add PII masking and basic alerting/monitoring
-
-## How to troubleshoot it
-
-If `dbt run` can't connect, it's almost always the profile — double-check the account identifier and credentials in `profiles.yml`, and make sure the warehouse is actually running. Compilation errors usually trace back to a Jinja typo or a missing dependency, and `dbt debug` is the fastest way to find them. If an incremental model looks wrong, `dbt run --full-refresh` rebuilds it from scratch.
-
----
-
-Built as a portfolio project to demonstrate an end-to-end dbt and Snowflake workflow.
+- **S3 isn't connected.** `infra/terraform` and `snowflake/s3_option` set up a private S3 bucket and a read-only role for Snowflake. The Terraform was applied, but Snowflake was refused: AWS's [managed policy for "Project" accounts](https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html) blocks every outside account from S3 and from assuming roles, and it can't be changed. It needs a standard AWS account. Until then, files land in a Snowflake stage.
+- The share has no second account on it, so nobody outside this account has read from it.
+- `dim_hosts` covers only hosts with at least one booking, because it's built from the joined bookings table (189 of the 200 sample hosts).
+- A changed row needs a new `created_at` to reach dbt, because the source has no `updated_at`.
+- dbt is started by hand, not by the Task.
+- The Airbnb tables are too small for clustering to help, which is why that test uses Snowflake's sample data.
